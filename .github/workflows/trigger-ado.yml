@@ -1,0 +1,51 @@
+# trigger-ado.yml
+# Place this in the SOURCE CODE repo: johnhain-msft/cross-repo-source
+# Path: .github/workflows/trigger-ado.yml
+#
+# When code is pushed to main in this repo, it triggers
+# the ADO pipeline in the separate cross-repo-pipeline repo.
+
+name: Trigger ADO Pipeline
+
+on:
+  push:
+    branches: [main]
+
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Azure DevOps Pipeline
+        env:
+          ADO_PAT: ${{ secrets.ADO_PAT }}
+          ADO_ORG: "johnhain0849"
+          ADO_PROJECT: "jh-ado-test-0"
+          ADO_PIPELINE_ID: ${{ vars.ADO_PIPELINE_ID }}
+        run: |
+          echo "🚀 Triggering ADO pipeline for commit ${{ github.sha }}..."
+
+          RESPONSE=$(curl -s -w "\n%{http_code}" -X POST \
+            -u ":${ADO_PAT}" \
+            -H "Content-Type: application/json" \
+            -d '{
+              "resources": {
+                "repositories": {
+                  "self": {
+                    "refName": "refs/heads/main"
+                  }
+                }
+              }
+            }' \
+            "https://dev.azure.com/${ADO_ORG}/${ADO_PROJECT}/_apis/pipelines/${ADO_PIPELINE_ID}/runs?api-version=7.1")
+
+          HTTP_CODE=$(echo "$RESPONSE" | tail -1)
+          BODY=$(echo "$RESPONSE" | head -n -1)
+
+          if [ "$HTTP_CODE" -ge 200 ] && [ "$HTTP_CODE" -lt 300 ]; then
+            echo "✅ Pipeline triggered successfully (HTTP $HTTP_CODE)"
+            echo "$BODY" | python3 -c "import sys,json; d=json.load(sys.stdin); print(f'Run ID: {d.get(\"id\",\"?\")}  State: {d.get(\"state\",\"?\")}')" 2>/dev/null || true
+          else
+            echo "❌ Failed to trigger pipeline (HTTP $HTTP_CODE)"
+            echo "$BODY"
+            exit 1
+          fi
